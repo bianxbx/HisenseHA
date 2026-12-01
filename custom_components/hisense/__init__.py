@@ -26,6 +26,9 @@ async def async_setup_entry(hass: core.HomeAssistant, entry: config_entries.Conf
 
     import asyncio
     tv_token_lock = asyncio.Lock()
+    if any(device.get("device_type") == "电视" for device in entry.data["devices"]):
+        if not username or not password:
+            entry.async_start_reauth(hass)
 
     for device_info in entry.data["devices"]:
         device_id = device_info["device_id"]
