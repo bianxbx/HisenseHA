@@ -11,6 +11,21 @@ async def async_setup_entry(hass: core.HomeAssistant, entry: config_entries.Conf
     hass.data.setdefault(DOMAIN, {})
     hass.data[DOMAIN][entry.entry_id] = {}
     session = async_get_clientsession(hass)
+    username = entry.data.get("username", "")
+    password = entry.data.get("password", "")
+
+    def save_tv_tokens(device_id, access_token, refresh_token):
+        devices = [
+            {**device, "refresh_token": refresh_token}
+            if device.get("device_id") == device_id else device
+            for device in entry.data["devices"]
+        ]
+        hass.config_entries.async_update_entry(
+            entry, data={**entry.data, "devices": devices}
+        )
+
+    import asyncio
+    tv_token_lock = asyncio.Lock()
 
     for device_info in entry.data["devices"]:
         device_id = device_info["device_id"]
@@ -45,6 +60,10 @@ async def async_setup_entry(hass: core.HomeAssistant, entry: config_entries.Conf
                 entity_name=entity_name,
                 ip=device_info.get("ip", ""),
                 tv_port=device_info.get("tv_port"),
+                username=username,
+                password=password,
+                on_token_refresh=save_tv_tokens,
+                token_lock=tv_token_lock,
             )
         else:
             client = HiSenseAC(
