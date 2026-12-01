@@ -2,14 +2,16 @@
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import time
 from typing import Any
 
 _LOGGER = logging.getLogger(__name__)
 
+from .pyhisenseapi import HiSenseLogin
+
 _TV_DEVICE_INFO_URL = "https://public-wxtv.hismarttv.com/mobiletv/device/deviceInfo"
-_REFRESH_URL = "https://bas-wg.hismarttv.com/aaa/refresh_token2"
 _TV_CLIENT_DEVICE_ID = "o8zDV5ekrW3UoG3darGHXYPWGRbw"
 
 _TV_HEADERS = {
@@ -21,13 +23,6 @@ _TV_HEADERS = {
         "Chrome/132.0.0.0 Safari/537.36"
     ),
     "Referer": "https://servicewechat.com/wxf488d623a17cd7b5/69/page-frame.html",
-}
-
-_REFRESH_HEADERS = {
-    "Host": "bas-wg.hismarttv.com",
-    "Content-Type": "application/x-www-form-urlencoded",
-    "Connection": "keep-alive",
-    "Accept": "*/*",
 }
 
 
@@ -87,6 +82,10 @@ class HiSenseTV:
         entity_name: str = "",
         ip: str = "",
         tv_port: int | None = None,
+        username: str = "",
+        password: str = "",
+        on_token_refresh=None,
+        token_lock=None,
     ) -> None:
         self.device_id = device_id
         self.refresh_token = refresh_token
@@ -95,6 +94,10 @@ class HiSenseTV:
         self.entity_name = entity_name
         self.ip = ip
         self.tv_port = tv_port
+        self.username = username
+        self.password = password
+        self._on_token_refresh = on_token_refresh
+        self._token_lock = token_lock or asyncio.Lock()
         self.access_token: str | None = None
         self.status: dict[str, Any] = {
             "power_on": False,
@@ -104,43 +107,53 @@ class HiSenseTV:
     def get_status(self) -> dict[str, Any]:
         return dict(self.status)
 
-    async def refresh(self) -> bool:
-        """Refresh the cloud access token."""
-        refresh_data = {
-            "refreshToken": self.refresh_token,
-            "appKey": "1234567890",
-            "format": "1",
-        }
-        try:
-            async with self.session.post(
-                _REFRESH_URL,
-                headers=_REFRESH_HEADERS,
-                data=refresh_data,
-            ) as response:
-                result = await response.json(content_type=None)
-        except Exception:
-            _LOGGER.error("Failed to refresh Hisense TV token", exc_info=True)
+    async def refresh(self, *, force: bool = False, previous_token: str | None = None) -> bool:
+        """Obtain a fresh TV API access token by signing in to the Hisense account.
+
+        The old refresh_token2 endpoint is no longer used. The account sign-in
+        endpoint is the same one used by the integration config flow and returns
+        the access token accepted by the TV mobiletv API.
+        """
+        if self.access_token and not force:
+            return True
+        if not self.username or not self.password:
+            _LOGGER.error("Hisense TV account credentials are missing; reauthentication is required")
             return False
 
-        if not isinstance(result, list) or not result or not isinstance(result[0], dict):
-            _LOGGER.error("Unexpected Hisense TV token refresh response: %s", result)
-            return False
-        token = result[0].get("token")
-        if not token:
-            _LOGGER.error("Hisense TV token refresh response did not include token")
-            return False
-        self.access_token = token
-        return True
+        async with self._token_lock:
+            if previous_token is not None and self.access_token != previous_token:
+                return True
+            if self.access_token and not force:
+                return True
+            try:
+                tokens = await HiSenseLogin(self.session).login(
+                    self.username, self.password
+                )
+            except Exception:
+                _LOGGER.error("Failed to sign in to Hisense account for TV token", exc_info=True)
+                return False
+
+            if not tokens:
+                _LOGGER.warning("Hisense account sign-in was rejected while refreshing TV token")
+                return False
+
+            self.access_token, self.refresh_token = tokens
+            if self._on_token_refresh:
+                self._on_token_refresh(
+                    self.device_id, self.access_token, self.refresh_token
+                )
+            return True
 
     async def check_status(self):
         """Fetch the real TV power state from the mobiletv cloud API."""
         if not self.access_token and not await self.refresh():
             return None
 
-        result = await get_tv_device_info(self.session, self.access_token, self.device_id)
+        request_token = self.access_token
+        result = await get_tv_device_info(self.session, request_token, self.device_id)
         if result is None:
-            # Access tokens can expire independently; refresh once and retry.
-            if not await self.refresh():
+            # Access tokens can expire independently; sign in again once and retry.
+            if not await self.refresh(force=True, previous_token=request_token):
                 return None
             result = await get_tv_device_info(self.session, self.access_token, self.device_id)
             if result is None:
