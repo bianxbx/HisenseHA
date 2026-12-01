@@ -20,6 +20,7 @@
     },
     "error": {
       "cannot_connect": "无法连接到设备",
+      "wrong_account": "账号登录成功，但无法访问已配置的电视，请确认使用原绑定账号",
       "invalid_auth": "登录失败",
       "no_devices": "没有找到支持的海信设备",
       "no_homes": "此账号下没有找到家庭",

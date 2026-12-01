@@ -48,5 +48,9 @@ class HisenseACRefreshTokenButton(HisenseEntity, ButtonEntity):
     async def async_press(self):
         """Handle the button press."""
         _LOGGER.debug(f"Button pressed for entity: {self._attr_unique_id}")
-        if not await self.client.refresh():
+        if self.coordinator.device_type == "电视":
+            refreshed = await self.client.refresh(force=True)
+        else:
+            refreshed = await self.client.refresh()
+        if not refreshed:
             raise HomeAssistantError("Failed to refresh Hisense access token")
