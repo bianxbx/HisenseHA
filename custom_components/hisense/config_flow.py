@@ -16,6 +16,9 @@ class HisenseConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
         self._access_token = None
         self._refresh_token = None
         self._device_info = None
+        self._username = None
+        self._password = None
+        self._reauth_entry = None
 
     async def async_step_user(self, user_input=None):
         errors = {}
@@ -49,6 +52,8 @@ class HisenseConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                         else:
                             self._access_token = access_token
                             self._refresh_token = refresh_token
+                            self._username = user_input[CONF_USERNAME]
+                            self._password = user_input[CONF_PASSWORD]
                             return await self.async_step_home()
 
         return self.async_show_form(
@@ -142,7 +147,11 @@ class HisenseConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                 devices = [self._device_info[device_id] for device_id in device_ids]
                 return self.async_create_entry(
                     title="Hisense Smart Control",
-                    data={"devices": devices},
+                    data={
+                        "devices": devices,
+                        CONF_USERNAME: self._username,
+                        CONF_PASSWORD: self._password,
+                    },
                 )
 
         device_id_to_label = {}
@@ -161,3 +170,35 @@ class HisenseConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
             data_schema=data_schema,
             errors=errors,
         )
+
+
+    async def async_step_reauth(self, entry_data):
+        self._reauth_entry = self.hass.config_entries.async_get_entry(self.context["entry_id"])
+        return await self.async_step_reauth_confirm()
+
+    async def async_step_reauth_confirm(self, user_input=None):
+        errors = {}
+        if user_input is not None:
+            session = async_get_clientsession(self.hass)
+            login = HiSenseLogin(session=session)
+            try:
+                tokens = await login.login(user_input[CONF_USERNAME], user_input[CONF_PASSWORD])
+            except Exception:
+                errors["base"] = "cannot_connect"
+            else:
+                if not tokens:
+                    errors["base"] = "invalid_auth"
+                else:
+                    access_token, refresh_token = tokens
+                    try:
+                        for device in self._reauth_entry.data["devices"]:
+                            if device.get("device_type") == "电视":
+                                result = await get_tv_device_info(session, access_token, device["device_id"])
+                                if result is None:
+                                    raise ValueError("TV is not visible to this account")
+                    except Exception:
+                        errors["base"] = "wrong_account"
+                    else:
+                        updated_devices = [{**device, "refresh_token": refresh_token} for device in self._reauth_entry.data["devices"]]
+                        return self.async_update_reload_and_abort(self._reauth_entry, data_updates={"devices": updated_devices, CONF_USERNAME: user_input[CONF_USERNAME], CONF_PASSWORD: user_input[CONF_PASSWORD]})
+        return self.async_show_form(step_id="reauth_confirm", data_schema=vol.Schema({vol.Required(CONF_USERNAME): str, vol.Required(CONF_PASSWORD): str}), errors=errors)
