@@ -20,6 +20,7 @@
     },
     "error": {
       "cannot_connect": "Unable to connect to the device",
+      "wrong_account": "Signed in, but the configured TV is not accessible from this account.",
       "invalid_auth": "Failed to login",
       "no_devices": "No supported Hisense AC devices were found",
       "no_homes": "No homes were found for this account",
